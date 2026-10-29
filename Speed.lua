@@ -1,9 +1,6 @@
 --[[
-    Unified Utility Hub - Ultra Compact
-    TopBar Divided:
-    Left   = Dropdown
-    Center = Drag Area
-    Right  = Minimize / Close
+    Unified Utility Hub
+    WalkSpeed / Freeze / Anti-AFK / AutoClicker
 ]]
 
 local Players             = game:GetService("Players")
@@ -13,6 +10,7 @@ local TweenService        = game:GetService("TweenService")
 local StarterGui          = game:GetService("StarterGui")
 local VirtualUser         = game:GetService("VirtualUser")
 local VirtualInputManager = game:GetService("VirtualInputManager")
+local GuiService          = game:GetService("GuiService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -46,6 +44,8 @@ local VARIATION = 5
 --=============================
 
 local humanoid
+local speedBox
+
 local number = 16
 local originalSpeed = 16
 
@@ -59,6 +59,21 @@ local walkSpeedConn
 local freezeConn
 local antiAfkLoop
 local idledConn
+
+-- AutoClicker
+local clickState = "off" -- off / armed / running
+local clickCPS = 1
+local clickThread
+local clickMarker
+
+local clickMarkerDragging = false
+local clickMarkerDragInput
+local clickMarkerDragStart
+local clickMarkerStartPosition
+local clickMarkerDragConnection
+local clickMarkerReleaseConnection
+
+local globalConnections = {}
 
 --=============================
 -- دوال مساعدة
@@ -115,7 +130,7 @@ local function AddStroke(parent)
 end
 
 --=============================
--- الوظائف
+-- WalkSpeed
 --=============================
 
 local function UpdateSpeed()
@@ -162,6 +177,10 @@ local function onCharacterAdded(char)
     end
 end
 
+--=============================
+-- Freeze
+--=============================
+
 local function setupFreeze()
     if freezeConn then
         freezeConn:Disconnect()
@@ -181,7 +200,8 @@ local function setupFreeze()
                     local currentChar = LocalPlayer.Character
 
                     if currentChar and frozenPosition then
-                        local currentRoot = currentChar:FindFirstChild("HumanoidRootPart")
+                        local currentRoot =
+                            currentChar:FindFirstChild("HumanoidRootPart")
 
                         if currentRoot then
                             currentRoot.CFrame = frozenPosition
@@ -197,7 +217,11 @@ local function setupFreeze()
     end
 end
 
-local function startAntiAFK()
+--=============================
+-- Anti-AFK
+--=============================
+
+local function stopAntiAFK()
     if idledConn then
         idledConn:Disconnect()
         idledConn = nil
@@ -207,6 +231,10 @@ local function startAntiAFK()
         task.cancel(antiAfkLoop)
         antiAfkLoop = nil
     end
+end
+
+local function startAntiAFK()
+    stopAntiAFK()
 
     idledConn = LocalPlayer.Idled:Connect(function()
         task.wait(math.random(30, 120) / 100)
@@ -254,18 +282,6 @@ local function startAntiAFK()
             task.wait(waitTime)
         end
     end)
-end
-
-local function stopAntiAFK()
-    if idledConn then
-        idledConn:Disconnect()
-        idledConn = nil
-    end
-
-    if antiAfkLoop then
-        task.cancel(antiAfkLoop)
-        antiAfkLoop = nil
-    end
 end
 
 --=============================
@@ -330,11 +346,6 @@ TitleFix.Active = false
 TitleFix.ZIndex = 20
 TitleFix.Parent = TopBar
 
---=============================
--- تقسيم TopBar
---=============================
-
--- المنطقة اليسرى للقائمة
 local DropdownArea = Instance.new("Frame")
 DropdownArea.Name = "DropdownArea"
 DropdownArea.Size = UDim2.new(0, 100, 1, 0)
@@ -345,7 +356,6 @@ DropdownArea.Active = true
 DropdownArea.ZIndex = 21
 DropdownArea.Parent = TopBar
 
--- المنطقة الوسطى للسحب
 local DragArea = Instance.new("Frame")
 DragArea.Name = "DragArea"
 DragArea.Size = UDim2.new(1, -156, 1, 0)
@@ -356,7 +366,6 @@ DragArea.Active = true
 DragArea.ZIndex = 21
 DragArea.Parent = TopBar
 
--- المنطقة اليمنى للأزرار
 local ControlArea = Instance.new("Frame")
 ControlArea.Name = "ControlArea"
 ControlArea.Size = UDim2.new(0, 56, 1, 0)
@@ -408,7 +417,8 @@ AddStroke(DropdownList)
 local options = {
     "WalkSpeed",
     "Freeze",
-    "Anti-AFK"
+    "Anti-AFK",
+    "AutoClicker"
 }
 
 local optionButtons = {}
@@ -480,7 +490,7 @@ CloseBtn.Parent = ControlArea
 AddCorner(CloseBtn, 5)
 
 --=============================
--- المحتوى
+-- Content
 --=============================
 
 local Content = Instance.new("Frame")
@@ -493,7 +503,7 @@ Content.ZIndex = 10
 Content.Parent = MainFrame
 
 --=============================
--- صفحة WalkSpeed
+-- WalkSpeed Page
 --=============================
 
 local SpeedPage = Instance.new("Frame")
@@ -518,7 +528,7 @@ Minus.Parent = SpeedPage
 
 AddCorner(Minus, 6)
 
-local speedBox = Instance.new("TextBox")
+speedBox = Instance.new("TextBox")
 speedBox.Size = UDim2.new(0, 80, 0, 32)
 speedBox.Position = UDim2.new(0, 42, 0, 9)
 speedBox.BackgroundColor3 = Color3.fromRGB(18, 20, 28)
@@ -563,7 +573,7 @@ PersistBtn.Parent = SpeedPage
 AddCorner(PersistBtn, 6)
 
 --=============================
--- صفحة Freeze
+-- Freeze Page
 --=============================
 
 local FreezePage = Instance.new("Frame")
@@ -589,7 +599,7 @@ FreezeBtn.Parent = FreezePage
 AddCorner(FreezeBtn, 8)
 
 --=============================
--- صفحة Anti-AFK
+-- Anti-AFK Page
 --=============================
 
 local AfkPage = Instance.new("Frame")
@@ -615,13 +625,69 @@ AfkBtn.Parent = AfkPage
 AddCorner(AfkBtn, 8)
 
 --=============================
--- تبديل الصفحات
+-- AutoClicker Page
+--=============================
+
+local ClickPage = Instance.new("Frame")
+ClickPage.Name = "ClickPage"
+ClickPage.Size = UDim2.new(1, 0, 1, 0)
+ClickPage.BackgroundTransparency = 1
+ClickPage.Visible = false
+ClickPage.ZIndex = 10
+ClickPage.Parent = Content
+
+local ClickBtn = Instance.new("TextButton")
+ClickBtn.Name = "ClickButton"
+ClickBtn.Size = UDim2.new(0, 110, 0, 32)
+ClickBtn.Position = UDim2.new(0, 0, 0, 9)
+ClickBtn.BackgroundColor3 = COLORS.Button
+ClickBtn.Text = "OFF"
+ClickBtn.TextColor3 = COLORS.Text
+ClickBtn.Font = Enum.Font.GothamBold
+ClickBtn.TextSize = 14
+ClickBtn.AutoButtonColor = false
+ClickBtn.ZIndex = 11
+ClickBtn.Parent = ClickPage
+
+AddCorner(ClickBtn, 6)
+
+local CpsBox = Instance.new("TextBox")
+CpsBox.Name = "CpsBox"
+CpsBox.Size = UDim2.new(0, 80, 0, 32)
+CpsBox.Position = UDim2.new(0, 118, 0, 9)
+CpsBox.BackgroundColor3 = Color3.fromRGB(18, 20, 28)
+CpsBox.TextColor3 = COLORS.Text
+CpsBox.Text = "1"
+CpsBox.Font = Enum.Font.GothamBold
+CpsBox.TextSize = 15
+CpsBox.ClearTextOnFocus = true
+CpsBox.TextXAlignment = Enum.TextXAlignment.Center
+CpsBox.ZIndex = 11
+CpsBox.Parent = ClickPage
+
+AddCorner(CpsBox, 6)
+AddStroke(CpsBox)
+
+local CpsLabel = Instance.new("TextLabel")
+CpsLabel.Size = UDim2.new(0, 36, 0, 32)
+CpsLabel.Position = UDim2.new(1, -36, 0, 9)
+CpsLabel.BackgroundTransparency = 1
+CpsLabel.Text = "CPS"
+CpsLabel.TextColor3 = COLORS.Accent
+CpsLabel.Font = Enum.Font.GothamBold
+CpsLabel.TextSize = 12
+CpsLabel.ZIndex = 11
+CpsLabel.Parent = ClickPage
+
+--=============================
+-- Pages
 --=============================
 
 local pages = {
     ["WalkSpeed"] = SpeedPage,
     ["Freeze"] = FreezePage,
-    ["Anti-AFK"] = AfkPage
+    ["Anti-AFK"] = AfkPage,
+    ["AutoClicker"] = ClickPage
 }
 
 local function closeDropdown()
@@ -654,15 +720,13 @@ for name, button in pairs(optionButtons) do
 end
 
 DropdownBtn.MouseButton1Click:Connect(function()
-    local isOpening = not DropdownList.Visible
-
-    if isOpening then
+    if not DropdownList.Visible then
         DropdownList.Visible = true
         DropdownList.Size = UDim2.new(0, 140, 0, 0)
 
         SmoothSize(
             DropdownList,
-            UDim2.new(0, 140, 0, 92),
+            UDim2.new(0, 140, 0, 118),
             0.18
         )
     else
@@ -752,6 +816,251 @@ AfkBtn.MouseButton1Click:Connect(function()
 end)
 
 --=============================
+-- AutoClicker Marker
+--=============================
+
+local function setClickUI(state)
+    clickState = state
+
+    if state == "off" then
+        ClickBtn.Text = "OFF"
+        SmoothColor(ClickBtn, COLORS.Button, 0.18)
+
+    elseif state == "armed" then
+        ClickBtn.Text = "MOVE X"
+        SmoothColor(ClickBtn, COLORS.Accent, 0.18)
+
+    elseif state == "running" then
+        ClickBtn.Text = "ON"
+        SmoothColor(ClickBtn, COLORS.Green, 0.18)
+    end
+end
+
+local function destroyClickMarker()
+    clickMarkerDragging = false
+    clickMarkerDragInput = nil
+
+    if clickMarkerDragConnection then
+        clickMarkerDragConnection:Disconnect()
+        clickMarkerDragConnection = nil
+    end
+
+    if clickMarkerReleaseConnection then
+        clickMarkerReleaseConnection:Disconnect()
+        clickMarkerReleaseConnection = nil
+    end
+
+    if clickMarker and clickMarker.Parent then
+        clickMarker:Destroy()
+    end
+
+    clickMarker = nil
+end
+
+local function getMarkerPosition()
+    if not clickMarker or not clickMarker.Parent then
+        return nil
+    end
+
+    local center =
+        clickMarker.AbsolutePosition
+        + clickMarker.AbsoluteSize / 2
+
+    return Vector2.new(center.X, center.Y)
+end
+
+local function startClickLoop()
+    if clickThread then
+        task.cancel(clickThread)
+        clickThread = nil
+    end
+
+    clickThread = task.spawn(function()
+        while clickState == "running" do
+            local position = getMarkerPosition()
+
+            if not position then
+                break
+            end
+
+            local inset = GuiService:GetGuiInset()
+
+            local x = math.floor(position.X + inset.X)
+            local y = math.floor(position.Y + inset.Y)
+
+            pcall(function()
+                VirtualInputManager:SendMouseButtonEvent(
+                    x,
+                    y,
+                    0,
+                    true,
+                    game,
+                    0
+                )
+
+                VirtualInputManager:SendMouseButtonEvent(
+                    x,
+                    y,
+                    0,
+                    false,
+                    game,
+                    0
+                )
+            end)
+
+            task.wait(1 / clickCPS)
+        end
+    end)
+end
+
+local function stopAutoClicker()
+    if clickThread then
+        task.cancel(clickThread)
+        clickThread = nil
+    end
+
+    destroyClickMarker()
+    setClickUI("off")
+end
+
+local function createClickMarker()
+    destroyClickMarker()
+
+    clickMarker = Instance.new("TextButton")
+    clickMarker.Name = "AutoClickMarker"
+    clickMarker.Size = UDim2.new(0, 42, 0, 42)
+    clickMarker.AnchorPoint = Vector2.new(0.5, 0.5)
+    clickMarker.Position = UDim2.new(0.5, 0, 0.5, 0)
+    clickMarker.BackgroundColor3 = COLORS.Red
+    clickMarker.BackgroundTransparency = 0.08
+    clickMarker.BorderSizePixel = 0
+    clickMarker.Text = "X"
+    clickMarker.TextColor3 = COLORS.Text
+    clickMarker.TextSize = 18
+    clickMarker.Font = Enum.Font.GothamBold
+    clickMarker.AutoButtonColor = false
+    clickMarker.Active = true
+    clickMarker.ZIndex = 200
+    clickMarker.Parent = ScreenGui
+
+    AddCorner(clickMarker, 21)
+    AddStroke(clickMarker)
+
+    clickMarker.MouseEnter:Connect(function()
+        SmoothColor(clickMarker, COLORS.ButtonHover, 0.12)
+    end)
+
+    clickMarker.MouseLeave:Connect(function()
+        if clickMarker and clickMarker.Parent then
+            SmoothColor(clickMarker, COLORS.Red, 0.12)
+        end
+    end)
+
+    clickMarker.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        clickMarkerDragging = true
+        clickMarkerDragInput = input
+        clickMarkerDragStart = input.Position
+        clickMarkerStartPosition = clickMarker.Position
+
+        if clickMarkerDragConnection then
+            clickMarkerDragConnection:Disconnect()
+        end
+
+        clickMarkerDragConnection =
+            UserInputService.InputChanged:Connect(function(changedInput)
+                if not clickMarkerDragging then
+                    return
+                end
+
+                local mouseMove =
+                    clickMarkerDragInput.UserInputType
+                        == Enum.UserInputType.MouseButton1
+                    and changedInput.UserInputType
+                        == Enum.UserInputType.MouseMovement
+
+                local touchMove =
+                    clickMarkerDragInput.UserInputType
+                        == Enum.UserInputType.Touch
+                    and changedInput == clickMarkerDragInput
+
+                if not mouseMove and not touchMove then
+                    return
+                end
+
+                local delta =
+                    changedInput.Position - clickMarkerDragStart
+
+                clickMarker.Position = UDim2.new(
+                    clickMarkerStartPosition.X.Scale,
+                    clickMarkerStartPosition.X.Offset + delta.X,
+                    clickMarkerStartPosition.Y.Scale,
+                    clickMarkerStartPosition.Y.Offset + delta.Y
+                )
+            end)
+
+        if clickMarkerReleaseConnection then
+            clickMarkerReleaseConnection:Disconnect()
+        end
+
+        clickMarkerReleaseConnection =
+            UserInputService.InputEnded:Connect(function(releasedInput)
+                if not clickMarkerDragging then
+                    return
+                end
+
+                local mouseRelease =
+                    clickMarkerDragInput.UserInputType
+                        == Enum.UserInputType.MouseButton1
+                    and releasedInput.UserInputType
+                        == Enum.UserInputType.MouseButton1
+
+                local touchRelease =
+                    clickMarkerDragInput.UserInputType
+                        == Enum.UserInputType.Touch
+                    and releasedInput == clickMarkerDragInput
+
+                if mouseRelease or touchRelease then
+                    clickMarkerDragging = false
+                    clickMarkerDragInput = nil
+                end
+            end)
+    end)
+end
+
+ClickBtn.MouseButton1Click:Connect(function()
+    if clickState == "off" then
+        createClickMarker()
+        setClickUI("armed")
+
+    elseif clickState == "armed" then
+        if not clickMarker then
+            return
+        end
+
+        setClickUI("running")
+        startClickLoop()
+
+    elseif clickState == "running" then
+        stopAutoClicker()
+    end
+end)
+
+CpsBox.FocusLost:Connect(function()
+    local value = tonumber(CpsBox.Text)
+
+    if value and value > 0 then
+        clickCPS = math.clamp(value, 0.1, 30)
+    end
+
+    CpsBox.Text = tostring(clickCPS)
+end)
+
+--=============================
 -- Hover
 --=============================
 
@@ -769,16 +1078,29 @@ local function hover(button, normalColor)
             return
         end
 
+        if button == ClickBtn and clickState ~= "off" then
+            return
+        end
+
         SmoothColor(button, COLORS.ButtonHover, 0.12)
     end)
 
     button.MouseLeave:Connect(function()
         if button == PersistBtn and isPersisting then
             SmoothColor(button, COLORS.Green, 0.12)
+
         elseif button == FreezeBtn and freezeEnabled then
             SmoothColor(button, COLORS.Green, 0.12)
+
         elseif button == AfkBtn and antiAfkEnabled then
             SmoothColor(button, COLORS.Green, 0.12)
+
+        elseif button == ClickBtn and clickState == "running" then
+            SmoothColor(button, COLORS.Green, 0.12)
+
+        elseif button == ClickBtn and clickState == "armed" then
+            SmoothColor(button, COLORS.Accent, 0.12)
+
         else
             SmoothColor(button, normalColor, 0.12)
         end
@@ -792,16 +1114,248 @@ hover(MinBtn, COLORS.Button)
 hover(CloseBtn, COLORS.Red)
 hover(FreezeBtn, COLORS.Button)
 hover(AfkBtn, COLORS.Button)
+hover(ClickBtn, COLORS.Button)
 
 --=============================
 -- سحب MainFrame
+-- اتصال عام واحد
 --=============================
 
-local dragging = false
+local activeDrag
+local activeInput
 local dragStart
 local startPosition
-local dragInput
-local dragConnection
+local dragMoved = false
+
+local function RegisterDrag(dragHandle, targetFrame)
+    dragHandle.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        activeDrag = targetFrame
+        activeInput = input
+        dragStart = input.Position
+        startPosition = targetFrame.Position
+        dragMoved = false
+    end)
+end
+
+table.insert(
+    globalConnections,
+    UserInputService.InputChanged:Connect(function(input)
+        if not activeDrag or not activeInput then
+            return
+        end
+
+        local mouseMove =
+            activeInput.UserInputType
+                == Enum.UserInputType.MouseButton1
+            and input.UserInputType
+                == Enum.UserInputType.MouseMovement
+
+        local touchMove =
+            activeInput.UserInputType
+                == Enum.UserInputType.Touch
+            and input == activeInput
+
+        if not mouseMove and not touchMove then
+            return
+        end
+
+        local delta = input.Position - dragStart
+
+        if delta.Magnitude > 6 then
+            dragMoved = true
+        end
+
+        activeDrag.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end)
+)
+
+table.insert(
+    globalConnections,
+    UserInputService.InputEnded:Connect(function(input)
+        if not activeInput then
+            return
+        end
+
+        local mouseRelease =
+            activeInput.UserInputType
+                == Enum.UserInputType.MouseButton1
+            and input.UserInputType
+                == Enum.UserInputType.MouseButton1
+
+        local touchRelease =
+            activeInput.UserInputType
+                == Enum.UserInputType.Touch
+            and input == activeInput
+
+        if mouseRelease or touchRelease then
+            activeDrag = nil
+            activeInput = nil
+            dragStart = nil
+            startPosition = nil
+        end
+    end)
+)
+
+RegisterDrag(DragArea, MainFrame)
+
+--=============================
+-- MiniBar
+--=============================
+
+local miniBar
+
+local function createMiniBar()
+    if miniBar then
+        miniBar:Destroy()
+        miniBar = nil
+    end
+
+    miniBar = Instance.new("Frame")
+    miniBar.Name = "MiniBar"
+    miniBar.Size = UDim2.new(0, 42, 0, 42)
+    miniBar.Position = UDim2.new(0, 10, 0.5, -21)
+    miniBar.BackgroundColor3 = COLORS.TopBar
+    miniBar.BorderSizePixel = 0
+    miniBar.Active = true
+    miniBar.ZIndex = 50
+    miniBar.Parent = ScreenGui
+
+    AddCorner(miniBar, 21)
+    AddStroke(miniBar)
+
+    local icon = Instance.new("TextButton")
+    icon.Name = "MiniIcon"
+    icon.Size = UDim2.new(1, 0, 1, 0)
+    icon.Position = UDim2.new(0, 0, 0, 0)
+    icon.BackgroundTransparency = 1
+    icon.Text = "⚡"
+    icon.TextSize = 16
+    icon.TextColor3 = COLORS.Accent
+    icon.Font = Enum.Font.GothamBold
+    icon.AutoButtonColor = false
+    icon.Active = true
+    icon.ZIndex = 51
+    icon.Parent = miniBar
+
+    RegisterDrag(icon, miniBar)
+
+    icon.MouseButton1Click:Connect(function()
+        if dragMoved then
+            return
+        end
+
+        MainFrame.Visible = true
+        MainFrame.Size = UDim2.new(0, 0, 0, 0)
+
+        SmoothSize(
+            MainFrame,
+            UDim2.new(0, 250, 0, 92),
+            0.3
+        )
+
+        if miniBar then
+            miniBar:Destroy()
+            miniBar = nil
+        end
+    end)
+end
+
+--=============================
+-- التصغير
+--=============================
+
+MinBtn.MouseButton1Click:Connect(function()
+    SmoothSize(
+        MainFrame,
+        UDim2.new(0, 0, 0, 0),
+        0.22
+    )
+
+    task.delay(0.24, function()
+        if MainFrame and MainFrame.Parent then
+            MainFrame.Visible = false
+        end
+
+        createMiniBar()
+    end)
+end)
+
+--=============================
+-- الإغلاق
+--=============================
+
+CloseBtn.MouseButton1Click:Connect(function()
+    isPersisting = false
+    antiAfkEnabled = false
+    freezeEnabled = false
+
+    stopAntiAFK()
+    stopAutoClicker()
+
+    if freezeConn then
+        freezeConn:Disconnect()
+        freezeConn = nil
+    end
+
+    if walkSpeedConn then
+        walkSpeedConn:Disconnect()
+        walkSpeedConn = nil
+    end
+
+    for _, connection in ipairs(globalConnections) do
+        connection:Disconnect()
+    end
+
+    globalConnections = {}
+
+    if humanoid and humanoid.Parent then
+        humanoid.WalkSpeed = originalSpeed
+    end
+
+    SmoothSize(
+        MainFrame,
+        UDim2.new(0, 0, 0, 0),
+        0.2
+    )
+
+    task.delay(0.22, function()
+        if miniBar then
+            miniBar:Destroy()
+            miniBar = nil
+        end
+
+        if ScreenGui and ScreenGui.Parent then
+            ScreenGui:Destroy()
+        end
+    end)
+end)
+
+--=============================
+-- Character
+--=============================
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    onCharacterAdded(char)
+
+    if freezeEnabled then
+        task.wait(0.25)
+        setupFreeze()
+    end
+end)
+
+if LocalPlayer.Character then
+    task.spawn(onCharacterAdded, LocalPlayer.Character)
+end
 
 local function stopMainDrag()
     dragging = false
