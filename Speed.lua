@@ -5,12 +5,12 @@
 
 local Players             = game:GetService("Players")
 local UserInputService    = game:GetService("UserInputService")
-local RunService          = game:GetService("RunService")
-local TweenService        = game:GetService("TweenService")
-local StarterGui          = game:GetService("StarterGui")
-local VirtualUser         = game:GetService("VirtualUser")
-local VirtualInputManager = game:GetService("VirtualInputManager")
-local GuiService          = game:GetService("GuiService")
+local RunService           = game:GetService("RunService")
+local TweenService         = game:GetService("TweenService")
+local StarterGui           = game:GetService("StarterGui")
+local VirtualUser          = game:GetService("VirtualUser")
+local VirtualInputManager  = game:GetService("VirtualInputManager")
+local GuiService           = game:GetService("GuiService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -60,8 +60,7 @@ local freezeConn
 local antiAfkLoop
 local idledConn
 
--- AutoClicker
-local clickState = "off" -- off / armed / running
+local clickState = "off"
 local clickCPS = 1
 local clickThread
 local clickMarker
@@ -74,6 +73,8 @@ local clickMarkerDragConnection
 local clickMarkerReleaseConnection
 
 local globalConnections = {}
+
+local miniBar
 
 --=============================
 -- دوال مساعدة
@@ -1118,7 +1119,6 @@ hover(ClickBtn, COLORS.Button)
 
 --=============================
 -- سحب MainFrame
--- اتصال عام واحد
 --=============================
 
 local activeDrag
@@ -1209,10 +1209,26 @@ table.insert(
 RegisterDrag(DragArea, MainFrame)
 
 --=============================
--- MiniBar
+-- موضع الأيقونة بجانب MainFrame
 --=============================
 
-local miniBar
+local function getMiniBarPosition()
+    local mainCenter =
+        MainFrame.AbsolutePosition
+        + MainFrame.AbsoluteSize / 2
+
+    local miniSize = Vector2.new(42, 42)
+    local inset = GuiService:GetGuiInset()
+
+    local x = mainCenter.X - miniSize.X / 2 - inset.X
+    local y = mainCenter.Y - miniSize.Y / 2 - inset.Y
+
+    return UDim2.new(0, x, 0, y)
+end
+
+--=============================
+-- MiniBar
+--=============================
 
 local function createMiniBar()
     if miniBar then
@@ -1223,7 +1239,7 @@ local function createMiniBar()
     miniBar = Instance.new("Frame")
     miniBar.Name = "MiniBar"
     miniBar.Size = UDim2.new(0, 42, 0, 42)
-    miniBar.Position = UDim2.new(0, 10, 0.5, -21)
+    miniBar.Position = getMiniBarPosition()
     miniBar.BackgroundColor3 = COLORS.TopBar
     miniBar.BorderSizePixel = 0
     miniBar.Active = true
@@ -1247,10 +1263,99 @@ local function createMiniBar()
     icon.ZIndex = 51
     icon.Parent = miniBar
 
-    RegisterDrag(icon, miniBar)
+    local miniDragging = false
+    local miniDragInput
+    local miniDragStart
+    local miniStartPosition
+
+    icon.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        miniDragging = true
+        miniDragInput = input
+        miniDragStart = input.Position
+        miniStartPosition = miniBar.Position
+        dragMoved = false
+    end)
+
+    table.insert(
+        globalConnections,
+        UserInputService.InputChanged:Connect(function(changedInput)
+            if not miniDragging or not miniDragInput then
+                return
+            end
+
+            local mouseMove =
+                miniDragInput.UserInputType
+                    == Enum.UserInputType.MouseButton1
+                and changedInput.UserInputType
+                    == Enum.UserInputType.MouseMovement
+
+            local touchMove =
+                miniDragInput.UserInputType
+                    == Enum.UserInputType.Touch
+                and changedInput == miniDragInput
+
+            if not mouseMove and not touchMove then
+                return
+            end
+
+            local delta = changedInput.Position - miniDragStart
+
+            if delta.Magnitude > 6 then
+                dragMoved = true
+            end
+
+            miniBar.Position = UDim2.new(
+                miniStartPosition.X.Scale,
+                miniStartPosition.X.Offset + delta.X,
+                miniStartPosition.Y.Scale,
+                miniStartPosition.Y.Offset + delta.Y
+            )
+        end)
+    )
+
+    table.insert(
+        globalConnections,
+        UserInputService.InputEnded:Connect(function(releasedInput)
+            if not miniDragging or not miniDragInput then
+                return
+            end
+
+            local mouseRelease =
+                miniDragInput.UserInputType
+                    == Enum.UserInputType.MouseButton1
+                and releasedInput.UserInputType
+                    == Enum.UserInputType.MouseButton1
+
+            local touchRelease =
+                miniDragInput.UserInputType
+                    == Enum.UserInputType.Touch
+                and releasedInput == miniDragInput
+
+            if mouseRelease or touchRelease then
+                miniDragging = false
+                miniDragInput = nil
+            end
+        end)
+    )
+
+    icon.MouseEnter:Connect(function()
+        SmoothColor(miniBar, COLORS.ButtonHover, 0.12)
+    end)
+
+    icon.MouseLeave:Connect(function()
+        if miniBar and miniBar.Parent then
+            SmoothColor(miniBar, COLORS.TopBar, 0.12)
+        end
+    end)
 
     icon.MouseButton1Click:Connect(function()
         if dragMoved then
+            dragMoved = false
             return
         end
 
@@ -1317,310 +1422,6 @@ CloseBtn.MouseButton1Click:Connect(function()
     end
 
     globalConnections = {}
-
-    if humanoid and humanoid.Parent then
-        humanoid.WalkSpeed = originalSpeed
-    end
-
-    SmoothSize(
-        MainFrame,
-        UDim2.new(0, 0, 0, 0),
-        0.2
-    )
-
-    task.delay(0.22, function()
-        if miniBar then
-            miniBar:Destroy()
-            miniBar = nil
-        end
-
-        if ScreenGui and ScreenGui.Parent then
-            ScreenGui:Destroy()
-        end
-    end)
-end)
-
---=============================
--- Character
---=============================
-
-LocalPlayer.CharacterAdded:Connect(function(char)
-    onCharacterAdded(char)
-
-    if freezeEnabled then
-        task.wait(0.25)
-        setupFreeze()
-    end
-end)
-
-if LocalPlayer.Character then
-    task.spawn(onCharacterAdded, LocalPlayer.Character)
-end
-
-local function stopMainDrag()
-    dragging = false
-    dragInput = nil
-
-    if dragConnection then
-        dragConnection:Disconnect()
-        dragConnection = nil
-    end
-end
-
-local function updateMainDrag(input)
-    if not dragging then
-        return
-    end
-
-    local delta = input.Position - dragStart
-
-    MainFrame.Position = UDim2.new(
-        startPosition.X.Scale,
-        startPosition.X.Offset + delta.X,
-        startPosition.Y.Scale,
-        startPosition.Y.Offset + delta.Y
-    )
-end
-
-DragArea.InputBegan:Connect(function(input)
-    if input.UserInputType ~= Enum.UserInputType.MouseButton1
-        and input.UserInputType ~= Enum.UserInputType.Touch then
-
-        return
-    end
-
-    dragging = true
-    dragStart = input.Position
-    startPosition = MainFrame.Position
-
-    if input.UserInputType == Enum.UserInputType.Touch then
-        dragInput = input
-    else
-        dragInput = nil
-    end
-
-    if dragConnection then
-        dragConnection:Disconnect()
-    end
-
-    dragConnection = UserInputService.InputChanged:Connect(function(changedInput)
-        if not dragging then
-            return
-        end
-
-        if changedInput.UserInputType == Enum.UserInputType.MouseMovement then
-            updateMainDrag(changedInput)
-        elseif changedInput.UserInputType == Enum.UserInputType.Touch
-            and changedInput == dragInput then
-
-            updateMainDrag(changedInput)
-        end
-    end)
-end)
-
-DragArea.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-
-        stopMainDrag()
-    end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-
-        if dragging then
-            stopMainDrag()
-        end
-    end
-end)
-
---=============================
--- MiniBar
---=============================
-
-local miniBar
-
-local function createMiniBar()
-    if miniBar then
-        miniBar:Destroy()
-        miniBar = nil
-    end
-
-    miniBar = Instance.new("Frame")
-    miniBar.Name = "MiniBar"
-    miniBar.Size = UDim2.new(0, 42, 0, 42)
-    miniBar.Position = UDim2.new(0, 10, 0.5, -21)
-    miniBar.BackgroundColor3 = COLORS.TopBar
-    miniBar.BorderSizePixel = 0
-    miniBar.Active = true
-    miniBar.ZIndex = 50
-    miniBar.Parent = ScreenGui
-
-    AddCorner(miniBar, 21)
-    AddStroke(miniBar)
-
-    local icon = Instance.new("TextButton")
-    icon.Name = "MiniIcon"
-    icon.Size = UDim2.new(1, 0, 1, 0)
-    icon.Position = UDim2.new(0, 0, 0, 0)
-    icon.BackgroundTransparency = 1
-    icon.Text = "⚡"
-    icon.TextSize = 16
-    icon.TextColor3 = COLORS.Accent
-    icon.Font = Enum.Font.GothamBold
-    icon.AutoButtonColor = false
-    icon.Active = true
-    icon.ZIndex = 51
-    icon.Parent = miniBar
-
-    --=============================
-    -- سحب MiniBar
-    --=============================
-
-    local miniDragging = false
-    local miniDragStart
-    local miniStartPosition
-    local miniDragInput
-    local miniDragConnection
-
-    local function stopMiniDrag()
-        miniDragging = false
-        miniDragInput = nil
-
-        if miniDragConnection then
-            miniDragConnection:Disconnect()
-            miniDragConnection = nil
-        end
-    end
-
-    local function updateMiniDrag(input)
-        if not miniDragging then
-            return
-        end
-
-        local delta = input.Position - miniDragStart
-
-        miniBar.Position = UDim2.new(
-            miniStartPosition.X.Scale,
-            miniStartPosition.X.Offset + delta.X,
-            miniStartPosition.Y.Scale,
-            miniStartPosition.Y.Offset + delta.Y
-        )
-    end
-
-    miniBar.InputBegan:Connect(function(input)
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1
-            and input.UserInputType ~= Enum.UserInputType.Touch then
-
-            return
-        end
-
-        miniDragging = true
-        miniDragStart = input.Position
-        miniStartPosition = miniBar.Position
-
-        if input.UserInputType == Enum.UserInputType.Touch then
-            miniDragInput = input
-        else
-            miniDragInput = nil
-        end
-
-        if miniDragConnection then
-            miniDragConnection:Disconnect()
-        end
-
-        miniDragConnection = UserInputService.InputChanged:Connect(function(changedInput)
-            if not miniDragging then
-                return
-            end
-
-            if changedInput.UserInputType == Enum.UserInputType.MouseMovement then
-                updateMiniDrag(changedInput)
-            elseif changedInput.UserInputType == Enum.UserInputType.Touch
-                and changedInput == miniDragInput then
-
-                updateMiniDrag(changedInput)
-            end
-        end)
-    end)
-
-    miniBar.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-
-            stopMiniDrag()
-        end
-    end)
-
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-
-            if miniDragging then
-                stopMiniDrag()
-            end
-        end
-    end)
-
-    icon.MouseButton1Click:Connect(function()
-        MainFrame.Visible = true
-        MainFrame.Size = UDim2.new(0, 0, 0, 0)
-
-        SmoothSize(
-            MainFrame,
-            UDim2.new(0, 250, 0, 92),
-            0.3
-        )
-
-        if miniBar then
-            miniBar:Destroy()
-            miniBar = nil
-        end
-    end)
-end
-
---=============================
--- التصغير
---=============================
-
-MinBtn.MouseButton1Click:Connect(function()
-    SmoothSize(
-        MainFrame,
-        UDim2.new(0, 0, 0, 0),
-        0.22
-    )
-
-    task.delay(0.24, function()
-        if MainFrame and MainFrame.Parent then
-            MainFrame.Visible = false
-        end
-
-        createMiniBar()
-    end)
-end)
-
---=============================
--- الإغلاق
---=============================
-
-CloseBtn.MouseButton1Click:Connect(function()
-    isPersisting = false
-    antiAfkEnabled = false
-    freezeEnabled = false
-
-    stopAntiAFK()
-
-    if freezeConn then
-        freezeConn:Disconnect()
-        freezeConn = nil
-    end
-
-    if walkSpeedConn then
-        walkSpeedConn:Disconnect()
-        walkSpeedConn = nil
-    end
 
     if humanoid and humanoid.Parent then
         humanoid.WalkSpeed = originalSpeed
