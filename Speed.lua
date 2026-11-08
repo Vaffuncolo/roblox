@@ -292,6 +292,7 @@ local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "UnifiedUtilityHub"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.IgnoreGuiInset = false
 ScreenGui.Parent = PlayerGui
 
 --=============================
@@ -1214,33 +1215,68 @@ RegisterDrag(DragArea, MainFrame)
 
 local miniBar
 
+-- نحفظ Position الواجهة نفسها، وليس مركز زر التصغير
+local savedMainPosition = MainFrame.Position
+
+-- هذا هو موضع الأيقونة الحقيقي بعد التصغير
+local savedMiniPosition
+
+local function getGuiCenter(guiObject)
+    if not guiObject or not guiObject.Parent then
+        return nil
+    end
+
+    return guiObject.AbsolutePosition
+        + guiObject.AbsoluteSize / 2
+end
+
+local function saveMainPosition()
+    savedMainPosition = MainFrame.Position
+end
+
+local function saveMiniPosition()
+    if miniBar and miniBar.Parent then
+        savedMiniPosition = miniBar.Position
+    end
+end
+
 local function createMiniBar()
     if miniBar then
         miniBar:Destroy()
         miniBar = nil
     end
 
-    -- ==============================
-    -- هنا التعديل: الأيقونة تظهر في نفس مكان الواجهة
-    -- ==============================
-    local mainAbsPos = MainFrame.AbsolutePosition
-    local mainAbsSize = MainFrame.AbsoluteSize
+    -- نأخذ موضع زر التصغير قبل إخفاء MainFrame
+    local buttonCenter = getGuiCenter(MinBtn)
 
-    local centerX = mainAbsPos.X + mainAbsSize.X / 2
-    local centerY = mainAbsPos.Y + mainAbsSize.Y / 2
+    if not buttonCenter then
+        local mainPosition = MainFrame.AbsolutePosition
+        local mainSize = MainFrame.AbsoluteSize
+
+        buttonCenter = mainPosition + mainSize / 2
+    end
+
+    local miniSize = 42
 
     miniBar = Instance.new("Frame")
     miniBar.Name = "MiniBar"
-    miniBar.Size = UDim2.new(0, 42, 0, 42)
-    miniBar.Position = UDim2.new(0, centerX - 21, 0, centerY - 21)
+    miniBar.Size = UDim2.new(0, miniSize, 0, miniSize)
+    miniBar.Position = UDim2.new(
+        0,
+        math.floor(buttonCenter.X - miniSize / 2),
+        0,
+        math.floor(buttonCenter.Y - miniSize / 2)
+    )
     miniBar.BackgroundColor3 = COLORS.TopBar
     miniBar.BorderSizePixel = 0
     miniBar.Active = true
     miniBar.ZIndex = 50
     miniBar.Parent = ScreenGui
 
-    AddCorner(miniBar, 21)
+    AddCorner(miniBar, miniSize / 2)
     AddStroke(miniBar)
+
+    savedMiniPosition = miniBar.Position
 
     local icon = Instance.new("TextButton")
     icon.Name = "MiniIcon"
@@ -1256,13 +1292,103 @@ local function createMiniBar()
     icon.ZIndex = 51
     icon.Parent = miniBar
 
-    -- سحب الأيقونة الصغيرة
-    RegisterDrag(icon, miniBar)
+    local dragging = false
+    local dragInput
+    local dragStart
+    local startPosition
+    local moved = false
 
-    icon.MouseButton1Click:Connect(function()
-        if dragMoved then
+    icon.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
             return
         end
+
+        dragging = true
+        moved = false
+        dragInput = input
+        dragStart = input.Position
+        startPosition = miniBar.Position
+    end)
+
+    local dragChanged
+    local dragEnded
+
+    dragChanged = UserInputService.InputChanged:Connect(function(input)
+        if not dragging then
+            return
+        end
+
+        if not miniBar or not miniBar.Parent then
+            return
+        end
+
+        local mouseMove =
+            dragInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseMovement
+
+        local touchMove =
+            dragInput.UserInputType == Enum.UserInputType.Touch
+            and input == dragInput
+
+        if not mouseMove and not touchMove then
+            return
+        end
+
+        local delta = input.Position - dragStart
+
+        if delta.Magnitude > 6 then
+            moved = true
+        end
+
+        miniBar.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+
+        -- حفظ مكان الأيقونة الجديد فقط عند سحبها
+        savedMiniPosition = miniBar.Position
+    end)
+
+    dragEnded = UserInputService.InputEnded:Connect(function(input)
+        if not dragging then
+            return
+        end
+
+        local mouseRelease =
+            dragInput.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseButton1
+
+        local touchRelease =
+            dragInput.UserInputType == Enum.UserInputType.Touch
+            and input == dragInput
+
+        if mouseRelease or touchRelease then
+            dragging = false
+            dragInput = nil
+
+            if dragChanged then
+                dragChanged:Disconnect()
+                dragChanged = nil
+            end
+
+            if dragEnded then
+                dragEnded:Disconnect()
+                dragEnded = nil
+            end
+        end
+    end)
+
+    icon.Activated:Connect(function()
+        if moved then
+            moved = false
+            return
+        end
+
+        -- استرجاع الواجهة في نفس Position التي كانت عليها قبل التصغير
+        MainFrame.Position = savedMainPosition
 
         MainFrame.Visible = true
         MainFrame.Size = UDim2.new(0, 0, 0, 0)
@@ -1285,19 +1411,15 @@ end
 --=============================
 
 MinBtn.MouseButton1Click:Connect(function()
-    SmoothSize(
-        MainFrame,
-        UDim2.new(0, 0, 0, 0),
-        0.22
-    )
+    -- نحفظ موضع الواجهة قبل أي تغيير
+    saveMainPosition()
 
-    task.delay(0.24, function()
-        if MainFrame and MainFrame.Parent then
-            MainFrame.Visible = false
-        end
+    -- تنشأ الأيقونة في موضع زر التصغير
+    createMiniBar()
 
-        createMiniBar()
-    end)
+    -- لا نغير Position الواجهة
+    MainFrame.Visible = false
+    MainFrame.Size = UDim2.new(0, 0, 0, 0)
 end)
 
 --=============================
