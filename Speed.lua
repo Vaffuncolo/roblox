@@ -1,6 +1,7 @@
 --[[
     Unified Utility Hub
     WalkSpeed / Freeze / Anti-AFK / AutoClicker
+    Infinite Jump / Locations / Noclip
 ]]
 
 local Players             = game:GetService("Players")
@@ -73,6 +74,16 @@ local clickMarkerStartPosition
 local clickMarkerDragConnection
 local clickMarkerReleaseConnection
 
+-- Infinite Jump / Locations / Noclip
+local infiniteJumpEnabled = false
+local noclipEnabled = false
+local noclipConn
+local noclipChanged = {}
+
+local MAX_LOCATIONS = 5
+local savedLocations = {}
+local locSlots = {}
+
 local globalConnections = {}
 
 --=============================
@@ -137,6 +148,8 @@ local function UpdateSpeed()
     if number == nil then
         number = 16
     end
+
+    number = math.clamp(number, 0, 500)
 
     if humanoid and humanoid.Parent then
         humanoid.WalkSpeed = number
@@ -203,7 +216,8 @@ local function setupFreeze()
                         local currentRoot =
                             currentChar:FindFirstChild("HumanoidRootPart")
 
-                        if currentRoot then
+                        if currentRoot
+                            and (currentRoot.Position - frozenPosition.Position).Magnitude > 0.1 then
                             currentRoot.CFrame = frozenPosition
                             currentRoot.AssemblyLinearVelocity = Vector3.zero
                             currentRoot.AssemblyAngularVelocity = Vector3.zero
@@ -359,7 +373,7 @@ DropdownArea.Parent = TopBar
 
 local DragArea = Instance.new("Frame")
 DragArea.Name = "DragArea"
-DragArea.Size = UDim2.new(1, -156, 1, 0)
+DragArea.Size = UDim2.new(1, -172, 1, 0)
 DragArea.Position = UDim2.new(0, 100, 0, 0)
 DragArea.BackgroundTransparency = 1
 DragArea.BorderSizePixel = 0
@@ -369,8 +383,8 @@ DragArea.Parent = TopBar
 
 local ControlArea = Instance.new("Frame")
 ControlArea.Name = "ControlArea"
-ControlArea.Size = UDim2.new(0, 56, 1, 0)
-ControlArea.Position = UDim2.new(1, -56, 0, 0)
+ControlArea.Size = UDim2.new(0, 72, 1, 0)
+ControlArea.Position = UDim2.new(1, -72, 0, 0)
 ControlArea.BackgroundTransparency = 1
 ControlArea.BorderSizePixel = 0
 ControlArea.Active = true
@@ -419,7 +433,10 @@ local options = {
     "WalkSpeed",
     "Freeze",
     "Anti-AFK",
-    "AutoClicker"
+    "AutoClicker",
+    "Infinite Jump",
+    "Locations",
+    "Noclip"
 }
 
 local optionButtons = {}
@@ -460,8 +477,8 @@ end
 
 local MinBtn = Instance.new("TextButton")
 MinBtn.Name = "MinimizeButton"
-MinBtn.Size = UDim2.new(0, 24, 0, 24)
-MinBtn.Position = UDim2.new(0, 0, 0, 4)
+MinBtn.Size = UDim2.new(0, 32, 0, 28)
+MinBtn.Position = UDim2.new(0, 0, 0, 2)
 MinBtn.BackgroundColor3 = COLORS.Button
 MinBtn.Text = "—"
 MinBtn.TextColor3 = COLORS.Text
@@ -476,8 +493,8 @@ AddCorner(MinBtn, 5)
 
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Name = "CloseButton"
-CloseBtn.Size = UDim2.new(0, 24, 0, 24)
-CloseBtn.Position = UDim2.new(0, 28, 0, 4)
+CloseBtn.Size = UDim2.new(0, 32, 0, 28)
+CloseBtn.Position = UDim2.new(0, 38, 0, 2)
 CloseBtn.BackgroundColor3 = COLORS.Red
 CloseBtn.Text = "×"
 CloseBtn.TextColor3 = COLORS.Text
@@ -681,6 +698,88 @@ CpsLabel.ZIndex = 11
 CpsLabel.Parent = ClickPage
 
 --=============================
+-- Infinite Jump Page
+--=============================
+
+local JumpPage = Instance.new("Frame")
+JumpPage.Name = "JumpPage"
+JumpPage.Size = UDim2.new(1, 0, 1, 0)
+JumpPage.BackgroundTransparency = 1
+JumpPage.Visible = false
+JumpPage.ZIndex = 10
+JumpPage.Parent = Content
+
+local JumpBtn = Instance.new("TextButton")
+JumpBtn.Size = UDim2.new(1, 0, 0, 36)
+JumpBtn.Position = UDim2.new(0, 0, 0, 7)
+JumpBtn.BackgroundColor3 = COLORS.Button
+JumpBtn.Text = "Infinite Jump"
+JumpBtn.TextColor3 = COLORS.Text
+JumpBtn.Font = Enum.Font.GothamBold
+JumpBtn.TextSize = 14
+JumpBtn.AutoButtonColor = false
+JumpBtn.ZIndex = 11
+JumpBtn.Parent = JumpPage
+
+AddCorner(JumpBtn, 8)
+
+--=============================
+-- Locations Page
+--=============================
+
+local LocPage = Instance.new("Frame")
+LocPage.Name = "LocPage"
+LocPage.Size = UDim2.new(1, 0, 1, 0)
+LocPage.BackgroundTransparency = 1
+LocPage.Visible = false
+LocPage.ZIndex = 10
+LocPage.Parent = Content
+
+for i = 1, MAX_LOCATIONS do
+    local slot = Instance.new("TextButton")
+    slot.Name = "Slot" .. i
+    slot.Size = UDim2.new(0, 42, 0, 36)
+    slot.Position = UDim2.new(0, (i - 1) * 49, 0, 7)
+    slot.BackgroundColor3 = COLORS.Button
+    slot.Text = "+"
+    slot.TextColor3 = COLORS.Text
+    slot.Font = Enum.Font.GothamBold
+    slot.TextSize = 16
+    slot.AutoButtonColor = false
+    slot.ZIndex = 11
+    slot.Parent = LocPage
+
+    AddCorner(slot, 8)
+    locSlots[i] = slot
+end
+
+--=============================
+-- Noclip Page
+--=============================
+
+local NoclipPage = Instance.new("Frame")
+NoclipPage.Name = "NoclipPage"
+NoclipPage.Size = UDim2.new(1, 0, 1, 0)
+NoclipPage.BackgroundTransparency = 1
+NoclipPage.Visible = false
+NoclipPage.ZIndex = 10
+NoclipPage.Parent = Content
+
+local NoclipBtn = Instance.new("TextButton")
+NoclipBtn.Size = UDim2.new(1, 0, 0, 36)
+NoclipBtn.Position = UDim2.new(0, 0, 0, 7)
+NoclipBtn.BackgroundColor3 = COLORS.Button
+NoclipBtn.Text = "Noclip"
+NoclipBtn.TextColor3 = COLORS.Text
+NoclipBtn.Font = Enum.Font.GothamBold
+NoclipBtn.TextSize = 14
+NoclipBtn.AutoButtonColor = false
+NoclipBtn.ZIndex = 11
+NoclipBtn.Parent = NoclipPage
+
+AddCorner(NoclipBtn, 8)
+
+--=============================
 -- Pages
 --=============================
 
@@ -688,10 +787,20 @@ local pages = {
     ["WalkSpeed"] = SpeedPage,
     ["Freeze"] = FreezePage,
     ["Anti-AFK"] = AfkPage,
-    ["AutoClicker"] = ClickPage
+    ["AutoClicker"] = ClickPage,
+    ["Infinite Jump"] = JumpPage,
+    ["Locations"] = LocPage,
+    ["Noclip"] = NoclipPage
 }
 
+local dropdownOpen = false
+local dropdownRevision = 0
+
 local function closeDropdown()
+    dropdownOpen = false
+    dropdownRevision += 1
+    local revision = dropdownRevision
+
     SmoothSize(
         DropdownList,
         UDim2.new(0, 140, 0, 0),
@@ -699,7 +808,7 @@ local function closeDropdown()
     )
 
     task.delay(0.16, function()
-        if DropdownList and DropdownList.Parent then
+        if revision == dropdownRevision and DropdownList.Parent then
             DropdownList.Visible = false
         end
     end)
@@ -720,14 +829,16 @@ for name, button in pairs(optionButtons) do
     end)
 end
 
-DropdownBtn.MouseButton1Click:Connect(function()
-    if not DropdownList.Visible then
+DropdownBtn.Activated:Connect(function()
+    if not dropdownOpen then
+        MainFrame.ClipsDescendants = false
+        dropdownOpen = true
+        dropdownRevision += 1
         DropdownList.Visible = true
-        DropdownList.Size = UDim2.new(0, 140, 0, 0)
 
         SmoothSize(
             DropdownList,
-            UDim2.new(0, 140, 0, 118),
+            UDim2.new(0, 140, 0, 202),
             0.18
         )
     else
@@ -763,17 +874,15 @@ Plus.MouseButton1Click:Connect(function()
 end)
 
 Minus.MouseButton1Click:Connect(function()
-    if number > 0 then
-        number = number - 1
-        UpdateSpeed()
-        speedBox.Text = tostring(math.floor(number))
-    end
+    number = number - 1
+    UpdateSpeed()
+    speedBox.Text = tostring(math.floor(number))
 end)
 
 speedBox.FocusLost:Connect(function()
     local value = tonumber(speedBox.Text)
 
-    if value and value >= 0 then
+    if value then
         number = value
         UpdateSpeed()
     end
@@ -813,6 +922,168 @@ AfkBtn.MouseButton1Click:Connect(function()
         stopAntiAFK()
         AfkBtn.Text = "Anti-AFK"
         SmoothColor(AfkBtn, COLORS.Button, 0.18)
+    end
+end)
+
+--=============================
+-- Infinite Jump Events
+--=============================
+
+table.insert(
+    globalConnections,
+    UserInputService.JumpRequest:Connect(function()
+        if infiniteJumpEnabled and humanoid and humanoid.Parent then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end)
+)
+
+JumpBtn.MouseButton1Click:Connect(function()
+    infiniteJumpEnabled = not infiniteJumpEnabled
+
+    if infiniteJumpEnabled then
+        JumpBtn.Text = "Infinite Jump ON"
+        SmoothColor(JumpBtn, COLORS.Green, 0.18)
+    else
+        JumpBtn.Text = "Infinite Jump"
+        SmoothColor(JumpBtn, COLORS.Button, 0.18)
+    end
+end)
+
+--=============================
+-- Locations Events
+-- ضغطة: حفظ (فارغ) / انتقال (ممتلئ)
+-- ضغطة مطولة: حذف
+--=============================
+
+local function refreshSlot(i)
+    local slot = locSlots[i]
+
+    if savedLocations[i] then
+        slot.Text = tostring(i)
+        SmoothColor(slot, COLORS.Accent, 0.15)
+    else
+        slot.Text = "+"
+        SmoothColor(slot, COLORS.Button, 0.15)
+    end
+end
+
+local function getRoot()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+for i, slot in ipairs(locSlots) do
+    local pressId = 0
+    local held = false
+    local longDone = false
+
+    slot.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        pressId += 1
+        local id = pressId
+        held = true
+        longDone = false
+
+        task.delay(0.6, function()
+            if held and pressId == id and savedLocations[i] then
+                longDone = true
+                savedLocations[i] = nil
+                refreshSlot(i)
+            end
+        end)
+    end)
+
+    slot.InputEnded:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+
+        if not held then
+            return
+        end
+
+        held = false
+
+        if longDone then
+            return
+        end
+
+        local root = getRoot()
+
+        if not root then
+            return
+        end
+
+        if savedLocations[i] then
+            local target = savedLocations[i] + Vector3.new(0, 3, 0)
+            root.CFrame = target
+            root.AssemblyLinearVelocity = Vector3.zero
+
+            if freezeEnabled then
+                frozenPosition = target
+            end
+        else
+            savedLocations[i] = root.CFrame
+            refreshSlot(i)
+        end
+    end)
+end
+
+--=============================
+-- Noclip Events
+--=============================
+
+local function stopNoclip()
+    if noclipConn then
+        noclipConn:Disconnect()
+        noclipConn = nil
+    end
+
+    for part in pairs(noclipChanged) do
+        if part.Parent then
+            part.CanCollide = true
+        end
+    end
+
+    noclipChanged = {}
+end
+
+local function startNoclip()
+    stopNoclip()
+
+    noclipConn = RunService.Stepped:Connect(function()
+        local char = LocalPlayer.Character
+
+        if not char then
+            return
+        end
+
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then
+                noclipChanged[part] = true
+                part.CanCollide = false
+            end
+        end
+    end)
+end
+
+NoclipBtn.MouseButton1Click:Connect(function()
+    noclipEnabled = not noclipEnabled
+
+    if noclipEnabled then
+        startNoclip()
+        NoclipBtn.Text = "Noclip ON"
+        SmoothColor(NoclipBtn, COLORS.Green, 0.18)
+    else
+        stopNoclip()
+        NoclipBtn.Text = "Noclip"
+        SmoothColor(NoclipBtn, COLORS.Button, 0.18)
     end
 end)
 
@@ -1083,6 +1354,14 @@ local function hover(button, normalColor)
             return
         end
 
+        if button == JumpBtn and infiniteJumpEnabled then
+            return
+        end
+
+        if button == NoclipBtn and noclipEnabled then
+            return
+        end
+
         SmoothColor(button, COLORS.ButtonHover, 0.12)
     end)
 
@@ -1094,6 +1373,12 @@ local function hover(button, normalColor)
             SmoothColor(button, COLORS.Green, 0.12)
 
         elseif button == AfkBtn and antiAfkEnabled then
+            SmoothColor(button, COLORS.Green, 0.12)
+
+        elseif button == JumpBtn and infiniteJumpEnabled then
+            SmoothColor(button, COLORS.Green, 0.12)
+
+        elseif button == NoclipBtn and noclipEnabled then
             SmoothColor(button, COLORS.Green, 0.12)
 
         elseif button == ClickBtn and clickState == "running" then
@@ -1116,9 +1401,53 @@ hover(CloseBtn, COLORS.Red)
 hover(FreezeBtn, COLORS.Button)
 hover(AfkBtn, COLORS.Button)
 hover(ClickBtn, COLORS.Button)
+hover(JumpBtn, COLORS.Button)
+hover(NoclipBtn, COLORS.Button)
 
 --=============================
--- سحب MainFrame
+-- تأثير الضغط (لمس / ماوس)
+--=============================
+
+local function pressFeedback(button)
+    local scale = Instance.new("UIScale")
+    scale.Parent = button
+
+    local function to(value, duration)
+        TweenService:Create(
+            scale,
+            TweenInfo.new(duration, Enum.EasingStyle.Quint),
+            { Scale = value }
+        ):Play()
+    end
+
+    button.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch
+            or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            to(0.94, 0.06)
+        end
+    end)
+
+    button.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch
+            or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            to(1, 0.12)
+        end
+    end)
+end
+
+for _, button in ipairs({
+    MinBtn, CloseBtn, Plus, Minus, PersistBtn,
+    FreezeBtn, AfkBtn, ClickBtn, JumpBtn, NoclipBtn
+}) do
+    pressFeedback(button)
+end
+
+for _, slot in ipairs(locSlots) do
+    pressFeedback(slot)
+end
+
+--=============================
+-- سحب MainFrame و MiniBar
 -- اتصال عام واحد
 --=============================
 
@@ -1127,19 +1456,23 @@ local activeInput
 local dragStart
 local startPosition
 local dragMoved = false
+local dragCallback
 
-local function RegisterDrag(dragHandle, targetFrame)
+local function RegisterDrag(dragHandle, targetFrame, onBegin, onMove)
     dragHandle.InputBegan:Connect(function(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1
             and input.UserInputType ~= Enum.UserInputType.Touch then
             return
         end
 
+        if activeInput then return end
         activeDrag = targetFrame
+        if onBegin then onBegin() end
         activeInput = input
         dragStart = input.Position
         startPosition = targetFrame.Position
         dragMoved = false
+        dragCallback = onMove
     end)
 end
 
@@ -1167,9 +1500,8 @@ table.insert(
 
         local delta = input.Position - dragStart
 
-        if delta.Magnitude > 6 then
-            dragMoved = true
-        end
+        if not dragMoved and delta.Magnitude < 6 then return end
+        dragMoved = true
 
         activeDrag.Position = UDim2.new(
             startPosition.X.Scale,
@@ -1177,6 +1509,7 @@ table.insert(
             startPosition.Y.Scale,
             startPosition.Y.Offset + delta.Y
         )
+        if dragCallback then dragCallback() end
     end)
 )
 
@@ -1203,6 +1536,7 @@ table.insert(
             activeInput = nil
             dragStart = nil
             startPosition = nil
+            dragCallback = nil
         end
     end)
 )
@@ -1215,30 +1549,9 @@ RegisterDrag(DragArea, MainFrame)
 
 local miniBar
 
--- نحفظ Position الواجهة نفسها، وليس مركز زر التصغير
-local savedMainPosition = MainFrame.Position
-
--- هذا هو موضع الأيقونة الحقيقي بعد التصغير
-local savedMiniPosition
-
-local function getGuiCenter(guiObject)
-    if not guiObject or not guiObject.Parent then
-        return nil
-    end
-
-    return guiObject.AbsolutePosition
-        + guiObject.AbsoluteSize / 2
-end
-
-local function saveMainPosition()
-    savedMainPosition = MainFrame.Position
-end
-
-local function saveMiniPosition()
-    if miniBar and miniBar.Parent then
-        savedMiniPosition = miniBar.Position
-    end
-end
+local mainOrigin
+local miniOrigin
+local mainSize = UDim2.fromOffset(250, 92)
 
 local function createMiniBar()
     if miniBar then
@@ -1246,27 +1559,14 @@ local function createMiniBar()
         miniBar = nil
     end
 
-    -- نأخذ موضع زر التصغير قبل إخفاء MainFrame
-    local buttonCenter = getGuiCenter(MinBtn)
-
-    if not buttonCenter then
-        local mainPosition = MainFrame.AbsolutePosition
-        local mainSize = MainFrame.AbsoluteSize
-
-        buttonCenter = mainPosition + mainSize / 2
-    end
-
     local miniSize = 42
-
+    local p = mainOrigin
     miniBar = Instance.new("Frame")
     miniBar.Name = "MiniBar"
-    miniBar.Size = UDim2.new(0, miniSize, 0, miniSize)
-    miniBar.Position = UDim2.new(
-        0,
-        math.floor(buttonCenter.X - miniSize / 2),
-        0,
-        math.floor(buttonCenter.Y - miniSize / 2)
-    )
+    miniBar.Size = UDim2.fromOffset(miniSize, miniSize)
+    -- Both frames share the same ScreenGui coordinate space.
+    miniBar.Position = p + UDim2.fromOffset(194 - miniSize / 2, 16 - miniSize / 2)
+    miniOrigin = miniBar.Position
     miniBar.BackgroundColor3 = COLORS.TopBar
     miniBar.BorderSizePixel = 0
     miniBar.Active = true
@@ -1275,8 +1575,6 @@ local function createMiniBar()
 
     AddCorner(miniBar, miniSize / 2)
     AddStroke(miniBar)
-
-    savedMiniPosition = miniBar.Position
 
     local icon = Instance.new("TextButton")
     icon.Name = "MiniIcon"
@@ -1292,134 +1590,43 @@ local function createMiniBar()
     icon.ZIndex = 51
     icon.Parent = miniBar
 
-    local dragging = false
-    local dragInput
-    local dragStart
-    local startPosition
     local moved = false
-
-    icon.InputBegan:Connect(function(input)
-        if input.UserInputType ~= Enum.UserInputType.MouseButton1
-            and input.UserInputType ~= Enum.UserInputType.Touch then
-            return
-        end
-
-        dragging = true
+    RegisterDrag(icon, miniBar, function()
         moved = false
-        dragInput = input
-        dragStart = input.Position
-        startPosition = miniBar.Position
+    end, function()
+        moved = true
     end)
 
-    local dragChanged
-    local dragEnded
-
-    dragChanged = UserInputService.InputChanged:Connect(function(input)
-        if not dragging then
-            return
-        end
-
-        if not miniBar or not miniBar.Parent then
-            return
-        end
-
-        local mouseMove =
-            dragInput.UserInputType == Enum.UserInputType.MouseButton1
-            and input.UserInputType == Enum.UserInputType.MouseMovement
-
-        local touchMove =
-            dragInput.UserInputType == Enum.UserInputType.Touch
-            and input == dragInput
-
-        if not mouseMove and not touchMove then
-            return
-        end
-
-        local delta = input.Position - dragStart
-
-        if delta.Magnitude > 6 then
-            moved = true
-        end
-
-        miniBar.Position = UDim2.new(
-            startPosition.X.Scale,
-            startPosition.X.Offset + delta.X,
-            startPosition.Y.Scale,
-            startPosition.Y.Offset + delta.Y
-        )
-
-        -- حفظ مكان الأيقونة الجديد فقط عند سحبها
-        savedMiniPosition = miniBar.Position
-    end)
-
-    dragEnded = UserInputService.InputEnded:Connect(function(input)
-        if not dragging then
-            return
-        end
-
-        local mouseRelease =
-            dragInput.UserInputType == Enum.UserInputType.MouseButton1
-            and input.UserInputType == Enum.UserInputType.MouseButton1
-
-        local touchRelease =
-            dragInput.UserInputType == Enum.UserInputType.Touch
-            and input == dragInput
-
-        if mouseRelease or touchRelease then
-            dragging = false
-            dragInput = nil
-
-            if dragChanged then
-                dragChanged:Disconnect()
-                dragChanged = nil
-            end
-
-            if dragEnded then
-                dragEnded:Disconnect()
-                dragEnded = nil
-            end
-        end
-    end)
+    local scale = Instance.new("UIScale")
+    scale.Scale = 0.88
+    scale.Parent = icon
+    TweenService:Create(scale, TweenInfo.new(0.18, Enum.EasingStyle.Quint), { Scale = 1 }):Play()
 
     icon.Activated:Connect(function()
-        if moved then
-            moved = false
-            return
-        end
-
-        -- استرجاع الواجهة في نفس Position التي كانت عليها قبل التصغير
-        MainFrame.Position = savedMainPosition
-
+        if moved or not miniBar then return end
+        MainFrame.Position = mainOrigin + (miniBar.Position - miniOrigin)
+        miniBar:Destroy()
+        miniBar = nil
+        MainFrame.ClipsDescendants = true
+        MainFrame.Size = UDim2.fromOffset(250, 32)
         MainFrame.Visible = true
-        MainFrame.Size = UDim2.new(0, 0, 0, 0)
-
-        SmoothSize(
-            MainFrame,
-            UDim2.new(0, 250, 0, 92),
-            0.3
-        )
-
-        if miniBar then
-            miniBar:Destroy()
-            miniBar = nil
-        end
+        local tween = TweenService:Create(MainFrame,
+            TweenInfo.new(0.24, Enum.EasingStyle.Quint), { Size = mainSize })
+        tween.Completed:Once(function(state)
+            if state == Enum.PlaybackState.Completed and MainFrame.Parent then
+                MainFrame.ClipsDescendants = false
+            end
+        end)
+        tween:Play()
     end)
 end
 
---=============================
--- التصغير
---=============================
-
-MinBtn.MouseButton1Click:Connect(function()
-    -- نحفظ موضع الواجهة قبل أي تغيير
-    saveMainPosition()
-
-    -- تنشأ الأيقونة في موضع زر التصغير
+MinBtn.Activated:Connect(function()
+    if miniBar then return end
+    mainOrigin = MainFrame.Position
+    closeDropdown()
     createMiniBar()
-
-    -- لا نغير Position الواجهة
     MainFrame.Visible = false
-    MainFrame.Size = UDim2.new(0, 0, 0, 0)
 end)
 
 --=============================
@@ -1430,9 +1637,12 @@ CloseBtn.MouseButton1Click:Connect(function()
     isPersisting = false
     antiAfkEnabled = false
     freezeEnabled = false
+    infiniteJumpEnabled = false
+    noclipEnabled = false
 
     stopAntiAFK()
     stopAutoClicker()
+    stopNoclip()
 
     if freezeConn then
         freezeConn:Disconnect()
@@ -1476,14 +1686,17 @@ end)
 -- Character
 --=============================
 
-LocalPlayer.CharacterAdded:Connect(function(char)
-    onCharacterAdded(char)
+table.insert(
+    globalConnections,
+    LocalPlayer.CharacterAdded:Connect(function(char)
+        onCharacterAdded(char)
 
-    if freezeEnabled then
-        task.wait(0.25)
-        setupFreeze()
-    end
-end)
+        if freezeEnabled then
+            task.wait(0.25)
+            setupFreeze()
+        end
+    end)
+)
 
 if LocalPlayer.Character then
     task.spawn(onCharacterAdded, LocalPlayer.Character)
